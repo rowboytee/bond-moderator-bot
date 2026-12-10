@@ -1,0 +1,16 @@
+name = "bond-moderator-bot"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+[triggers]
+crons = ["*/1 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "bond-moderator-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# Секреты задаются через Cloudflare Dashboard или CLI:
+# npx wrangler secret put BOT_TOKEN
+# npx wrangler secret put OWNER_ID
+# npx wrangler secret put WEBHOOK_SECRET
