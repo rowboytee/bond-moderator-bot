@@ -34,8 +34,8 @@ export async function deleteMessagesBatch(token, chatId, messageIds) {
         } else {
             const res = await callApi(token, "deleteMessages", { chat_id: chatId, message_ids: chunk });
             if (!res.ok) {
-                // Фолбэк по одному, если deleteMessages не сработал
-                for (const id of chunk) {
+                // Фолбэк по одному (ограничиваем до 15, чтобы не упереться в лимит 50 subrequests Cloudflare Workers)
+                for (const id of chunk.slice(0, 15)) {
                     await callApi(token, "deleteMessage", { chat_id: chatId, message_id: id });
                 }
             }

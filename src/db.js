@@ -3,6 +3,7 @@
 const CACHE_TTL_MS = 30000;
 
 let isDbReady = false;
+let initPromise = null;
 let settingsCache = { data: null, expiresAt: 0 };
 let spamCache = { word: { data: null, expiresAt: 0 }, msg: { data: null, expiresAt: 0 } };
 let triggersCache = { data: null, expiresAt: 0 };
@@ -27,8 +28,17 @@ export function invalidateTriggersCache() {
 
 export async function ensureDbReady(db) {
     if (isDbReady) return;
-    await initDB(db);
-    isDbReady = true;
+    if (!initPromise) {
+        initPromise = initDB(db)
+            .then(() => {
+                isDbReady = true;
+            })
+            .catch((err) => {
+                initPromise = null;
+                throw err;
+            });
+    }
+    await initPromise;
 }
 
 export async function initDB(db) {
@@ -49,9 +59,7 @@ export async function initDB(db) {
         `CREATE TABLE IF NOT EXISTS user_messages (chat_id TEXT, user_id TEXT, msg_id INTEGER, timestamp INTEGER, PRIMARY KEY(chat_id, msg_id));`,
     ];
 
-    for (const q of queries) {
-        await db.prepare(q).run();
-    }
+    await db.batch(queries.map((q) => db.prepare(q)));
 
     // Миграция для существующей БД, если в joins_log раньше не было chat_id
     try {
@@ -69,10 +77,6 @@ export async function initDB(db) {
         `CREATE INDEX IF NOT EXISTS idx_user_messages_ts ON user_messages (timestamp);`,
     ];
 
-    for (const idx of indexes) {
-        await db.prepare(idx).run();
-    }
-
     const defaultSettings = [
         ["spam_messages_enabled", "true"],
         ["spam_words_enabled", "true"],
@@ -89,12 +93,12 @@ export async function initDB(db) {
         ["mute_duration", "0"],
     ];
 
-    for (const [k, v] of defaultSettings) {
-        await db
-            .prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING;`)
-            .bind(k, v)
-            .run();
-    }
+    await db.batch([
+        ...indexes.map((idx) => db.prepare(idx)),
+        ...defaultSettings.map(([k, v]) =>
+            db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING;`).bind(k, v)
+        ),
+    ]);
 }
 
 export async function getSettings(db) {

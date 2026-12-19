@@ -30,9 +30,6 @@ export default {
         const db = env.DB;
         const ownerId = getOwnerId(env);
 
-        await ensureDbReady(db);
-        ctx.waitUntil(backgroundWorker(db, token));
-
         let update;
         try {
             update = await request.json();
@@ -41,6 +38,9 @@ export default {
         }
 
         try {
+            await ensureDbReady(db);
+            ctx.waitUntil(backgroundWorker(db, token));
+
             if (update.message) {
                 await handleMessage(update.message, db, token, ownerId, false);
             } else if (update.edited_message) {

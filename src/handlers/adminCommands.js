@@ -40,22 +40,15 @@ export async function handleAdminReplyCommand(message, db, token, settings, owne
 
         const muteUntil = Math.floor(Date.now() / 1000) + days * 86400;
 
-        await callApi(token, "restrictChatMember", {
+        const restrictRes = await callApi(token, "restrictChatMember", {
             chat_id: chatId,
             user_id: targetUserId,
             permissions: mutedPermissions,
             until_date: muteUntil,
         });
-        await addStat(db, "mute");
-        await db.prepare(`DELETE FROM warnings WHERE chat_id = ? AND user_id = ?`).bind(chatId, targetUserId).run();
-
-        // Удаляем все сохранённые сообщения пользователя + сообщение, на которое ответили + сообщение админа
-        const userMsgIds = await getAndClearUserMessages(db, chatId, targetUserId);
-        await deleteMessagesBatch(token, chatId, [
-            ...userMsgIds,
-            message.reply_to_message.message_id,
-            message.message_id,
-        ]);
+        if (!restrictRes.ok) {
+            console.error("restrictChatMember (mute) failed:", restrictRes.description);
+        }
 
         const mention = getUserMention(targetUser);
         const replyText =
@@ -68,6 +61,20 @@ export async function handleAdminReplyCommand(message, db, token, settings, owne
             text: replyText,
             parse_mode: "HTML",
         });
+        if (!sent.ok) {
+            console.error("sendMessage (mute) failed:", sent.description);
+        }
+
+        await addStat(db, "mute");
+        await db.prepare(`DELETE FROM warnings WHERE chat_id = ? AND user_id = ?`).bind(chatId, targetUserId).run();
+
+        // Удаляем все сохранённые сообщения пользователя + сообщение, на которое ответили + сообщение админа
+        const userMsgIds = await getAndClearUserMessages(db, chatId, targetUserId);
+        await deleteMessagesBatch(token, chatId, [
+            ...userMsgIds,
+            message.reply_to_message.message_id,
+            message.message_id,
+        ]);
 
         if (settings.self_cleanup_enabled === "true" && sent.ok) {
             await scheduleMessageDelete(db, chatId, sent.result.message_id, 30000);

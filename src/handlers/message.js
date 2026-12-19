@@ -27,6 +27,7 @@ import {
     getUserMention,
     hasMixedAlphabet,
     matchSpamWord,
+    normalizeForSpamCheck,
 } from "../utils.js";
 import { handleAdminReplyCommand } from "./adminCommands.js";
 
@@ -208,15 +209,16 @@ export async function handleMessage(message, db, token, ownerId, isEdited = fals
                 }
 
                 if (settings.spam_messages_enabled === "true" && checkLower) {
+                    const normalizedCheck = normalizeForSpamCheck(text);
                     const spamMsgs = await getSpamList(db, "msg");
-                    if (spamMsgs.includes(checkLower)) {
-                        issues.push(`📝 <b>Полное совпадение:</b> сообщение 1 в 1 совпадает со спам-шаблоном в базе`);
+                    if (spamMsgs.some((m) => normalizeForSpamCheck(m) === normalizedCheck)) {
+                        issues.push(`📝 <b>Полное совпадение:</b> сообщение совпадает со спам-шаблоном в базе`);
                     }
                 }
 
                 if (settings.spam_words_enabled === "true" && checkLower) {
                     const spamWords = await getSpamList(db, "word");
-                    const foundWords = spamWords.filter((w) => matchSpamWord(checkLower, w));
+                    const foundWords = spamWords.filter((w) => matchSpamWord(text, w));
                     if (foundWords.length > 0) {
                         issues.push(
                             `🚫 <b>Запрещенные слова/фразы из базы (${foundWords.length} шт.):</b>\n` +
@@ -503,17 +505,20 @@ export async function handleMessage(message, db, token, ownerId, isEdited = fals
             violationType = "смешанный алфавит";
         }
 
-        // 5. Спам-сообщения и спам-слова/фразы (по границам слов, без раскрытия слова)
+        // 5. Спам-сообщения и спам-слова/фразы (с нормализацией гомоглифов и знаков препинания)
         if (!violationType && textLower) {
             if (settings.spam_messages_enabled === "true") {
+                const normalizedText = normalizeForSpamCheck(text);
                 const spamMsgs = await getSpamList(db, "msg");
-                if (spamMsgs.includes(textLower)) violationType = "запрещённое сообщение";
+                if (spamMsgs.some((m) => normalizeForSpamCheck(m) === normalizedText)) {
+                    violationType = "запрещённое сообщение";
+                }
             }
 
             if (!violationType && settings.spam_words_enabled === "true") {
                 const spamWords = await getSpamList(db, "word");
                 for (const word of spamWords) {
-                    if (matchSpamWord(textLower, word)) {
+                    if (matchSpamWord(text, word)) {
                         violationType = "запрещённое слово";
                         break;
                     }

@@ -37,16 +37,125 @@ export function formatMuteDuration(val) {
     return val;
 }
 
-// Поиск слов со смешанным алфавитом (кириллица + латиница в одном слове)
+// Невидимые юникод-символы (zero-width, soft hyphen, directional marks, variation selectors)
+const INVISIBLE_CHARS_REGEX = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD\u034F\u180E\uFE00-\uFE0F]/g;
+
+// Таблица замены гомоглифов (латиница, греческий, диакритика, спецсимволы -> кириллица)
+const HOMOGLYPH_MAP = {
+    // Ё и близкие кириллические буквы
+    ё: "е",
+    і: "и",
+    ї: "и",
+    є: "е",
+    ґ: "г",
+    ў: "у",
+    // Латиница -> кириллица
+    a: "а",
+    b: "в",
+    c: "с",
+    e: "е",
+    h: "н",
+    i: "и",
+    k: "к",
+    m: "м",
+    o: "о",
+    p: "р",
+    t: "т",
+    u: "и",
+    x: "х",
+    y: "у",
+    // Греческий алфавит -> кириллица
+    α: "а",
+    β: "в",
+    ε: "е",
+    η: "н",
+    ι: "и",
+    κ: "к",
+    μ: "м",
+    ν: "н",
+    ο: "о",
+    π: "п",
+    ρ: "р",
+    ς: "с",
+    σ: "с",
+    τ: "т",
+    υ: "у",
+    χ: "х",
+    ω: "о",
+    // Буквы с диакритикой и спецсимволы -> кириллица
+    ä: "а",
+    á: "а",
+    à: "а",
+    â: "а",
+    ã: "а",
+    å: "а",
+    ë: "е",
+    é: "е",
+    è: "е",
+    ê: "е",
+    ï: "и",
+    í: "и",
+    ì: "и",
+    î: "и",
+    ö: "о",
+    ó: "о",
+    ò: "о",
+    ô: "о",
+    õ: "о",
+    ø: "о",
+    ü: "у",
+    ú: "у",
+    ù: "у",
+    û: "у",
+    ÿ: "у",
+    ý: "у",
+    ç: "с",
+    ð: "д",
+    đ: "д",
+    ñ: "н",
+    ř: "р",
+    ś: "с",
+    ş: "с",
+    š: "с",
+    ţ: "т",
+    ť: "т",
+    ź: "з",
+    ż: "з",
+    ž: "з",
+};
+
+// Глубокая нормализация текста для антиспама:
+// 1) удаление невидимых символов, 2) нижний регистр, 3) замена гомоглифов и ё->е,
+// 4) замена знаков препинания на пробелы и схлопывание пробелов
+export function normalizeForSpamCheck(text) {
+    if (!text) return "";
+    const cleaned = String(text)
+        .normalize("NFC")
+        .replace(INVISIBLE_CHARS_REGEX, "")
+        .toLowerCase();
+
+    let mapped = "";
+    for (const ch of cleaned) {
+        mapped += HOMOGLYPH_MAP[ch] || ch;
+    }
+
+    return mapped
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+// Поиск слов со смешанным алфавитом (кириллица + латиница / греческий / диакритика в одном слове)
 export function getMixedAlphabetWords(text) {
     if (!text) return [];
-    const words = text.split(/[\s,.;:!?()\[\]{}"'«»—_+\/\\|<>]+/);
+    const cleaned = String(text).replace(INVISIBLE_CHARS_REGEX, "");
+    const words = cleaned.split(/[\s,.;:!?()\[\]{}"'«»—_+\/\\|<>]+/);
     const mixed = [];
     for (const word of words) {
         if (word.length < 2) continue;
-        const hasRus = /[а-яёА-ЯЁ]/.test(word);
-        const hasLat = /[a-zA-Z]/.test(word);
-        if (hasRus && hasLat) mixed.push(word);
+        const hasCyr = /\p{Script=Cyrillic}/u.test(word);
+        const hasOther = /[\p{Script=Latin}\p{Script=Greek}]/u.test(word);
+        if (hasCyr && hasOther) mixed.push(word);
     }
     return [...new Set(mixed)];
 }
@@ -55,13 +164,21 @@ export function hasMixedAlphabet(text) {
     return getMixedAlphabetWords(text).length > 0;
 }
 
-// Проверка спам-слова/фразы строго по границам слов (чтобы "тема" не срабатывала на "тематические")
-export function matchSpamWord(textLower, word) {
-    if (!textLower || !word) return false;
-    const escaped = escapeRegex(word.trim());
-    if (!escaped) return false;
-    const regex = new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, "iu");
-    return regex.test(textLower);
+// Умная проверка спам-слова или фразы по нормализованному тексту:
+// - для фраз (2+ слова) проверяет вхождение подстроки (ловит "НЕТУ ДЕНЕГ?? ПИШИ МНЕ !!!!")
+// - для одиночных слов проверяет по границам слов (чтобы "тема" не срабатывала на "тематические")
+export function matchSpamWord(text, word) {
+    const cleanText = normalizeForSpamCheck(text);
+    const cleanWord = normalizeForSpamCheck(word);
+    if (!cleanText || !cleanWord) return false;
+
+    if (cleanWord.includes(" ")) {
+        return cleanText.includes(cleanWord);
+    }
+
+    const escaped = escapeRegex(cleanWord);
+    const regex = new RegExp(`(?:^| )${escaped}(?: |$)`, "u");
+    return regex.test(cleanText);
 }
 
 // Проверка, является ли @username каналом, чатом или ботом (обычных людей пропускаем)
