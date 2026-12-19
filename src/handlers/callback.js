@@ -1,6 +1,6 @@
 // Обработка inline-кнопок (callback_query)
 
-import { callApi } from "../api.js";
+import { callApi, sendDocument } from "../api.js";
 import { unmutedPermissions } from "../config.js";
 import { getSettings, getSpamList, getTriggers, setSetting } from "../db.js";
 import {
@@ -498,6 +498,36 @@ export async function handleCallbackQuery(query, db, token, ownerId) {
             reply_markup: kb,
         });
         await callApi(token, "answerCallbackQuery", { callback_query_id: query.id });
+    } else if (data === "export_spam") {
+        await callApi(token, "answerCallbackQuery", {
+            callback_query_id: query.id,
+            text: "📤 Формирую файл спам-базы...",
+        });
+        const spamWords = await getSpamList(db, "word");
+        const spamMsgs = await getSpamList(db, "msg");
+
+        const sections = [];
+        sections.push(`=== СПАМ-СЛОВА И ФРАЗЫ (${spamWords.length}) ===`);
+        sections.push(spamWords.length > 0 ? spamWords.join("\n") : "(пусто)");
+        sections.push("");
+        sections.push(`=== ПОЛНЫЕ СПАМ-ТЕКСТЫ (${spamMsgs.length}) ===`);
+        sections.push(spamMsgs.length > 0 ? spamMsgs.join("\n||\n") : "(пусто)");
+
+        const caption = `📤 <b>Выгрузка спам-базы</b>\n🔤 Слов/фраз: <b>${spamWords.length}</b>\n📝 Полных текстов: <b>${spamMsgs.length}</b>`;
+        await sendDocument(token, chatId, "spam_base.txt", sections.join("\n"), caption);
+    } else if (data === "export_triggers") {
+        await callApi(token, "answerCallbackQuery", {
+            callback_query_id: query.id,
+            text: "📤 Формирую файл триггеров...",
+        });
+        const triggers = await getTriggers(db);
+        const lines =
+            triggers.length > 0
+                ? triggers.map((t) => (t.button_text ? `${t.keyword} || ${t.response} || ${t.button_text}` : `${t.keyword} || ${t.response}`))
+                : ["(база триггеров пуста)"];
+
+        const caption = `📤 <b>Выгрузка триггеров автоответчика</b>\n🤖 Всего: <b>${triggers.length}</b>`;
+        await sendDocument(token, chatId, "triggers_base.txt", lines.join("\n"), caption);
     } else if (data.startsWith("add_") || data.startsWith("remove_")) {
         const nextState = data.toUpperCase();
         let stateMsg = `⌨️ Отправьте данные для изменения списка.\n\n`;

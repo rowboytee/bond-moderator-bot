@@ -61,6 +61,7 @@ export function getSpamMenuKeyboard(settings) {
             ],
             [{ text: "📖 Список спам-слов (по стр.)", callback_data: "list_words:0" }],
             [{ text: "📑 Список спам-текстов", callback_data: "list_msgs:0" }],
+            [{ text: "📤 Выгрузить спам-базу (.txt)", callback_data: "export_spam" }],
             [{ text: "🔍 Проверить текст на спам", callback_data: "test_message" }],
             [{ text: "🔙 Назад на главную", callback_data: "back_to_main" }],
         ],
@@ -73,6 +74,7 @@ export function getTriggersMenuKeyboard() {
             [{ text: "➕ Добавить триггер", callback_data: "add_trigger" }],
             [{ text: "➖ Удалить триггер", callback_data: "remove_trigger" }],
             [{ text: "📋 Список триггеров", callback_data: "show_triggers" }],
+            [{ text: "📤 Выгрузить триггеры (.txt)", callback_data: "export_triggers" }],
             [{ text: "🔙 Назад на главную", callback_data: "back_to_main" }],
         ],
     };

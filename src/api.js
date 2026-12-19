@@ -22,6 +22,26 @@ export async function callApi(token, method, data = {}) {
     }
 }
 
+// Отправка текстового файла (документа) в Telegram
+export async function sendDocument(token, chatId, filename, content, caption = "") {
+    try {
+        const form = new FormData();
+        form.append("chat_id", chatId);
+        if (caption) {
+            form.append("caption", caption);
+            form.append("parse_mode", "HTML");
+        }
+        form.append("document", new Blob([content], { type: "text/plain;charset=utf-8" }), filename);
+
+        const url = `https://api.telegram.org/bot${token}/sendDocument`;
+        const response = await fetch(url, { method: "POST", body: form });
+        return await response.json();
+    } catch (err) {
+        console.error("Telegram API [sendDocument] Error:", err);
+        return { ok: false, description: err.message };
+    }
+}
+
 // Массовое удаление сообщений (пачками по 100 шт. через deleteMessages)
 export async function deleteMessagesBatch(token, chatId, messageIds) {
     const uniqueIds = [...new Set(messageIds.filter(Boolean))];
