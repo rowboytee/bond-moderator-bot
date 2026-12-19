@@ -2,13 +2,13 @@
 
 import { callApi, deleteMessagesBatch } from "../api.js";
 import { ANON_ADMIN_ID, APPEAL_CONTACT, mutedPermissions } from "../config.js";
-import { addStat, getAndClearUserMessages, scheduleMessageDelete } from "../db.js";
+import { addStat, getAndClearUserMessages, isOwnerUser, scheduleMessageDelete } from "../db.js";
 import { escapeHtml, formatMuteDuration, getUserMention } from "../utils.js";
 
 const MAX_MANUAL_WARNS = 3;
 
-export function isOwnerOrChatAnonAdmin(message, userId, chatId, ownerId) {
-    if (userId === ownerId) return true;
+export async function isOwnerOrChatAnonAdmin(db, message, userId, chatId, ownerId) {
+    if (await isOwnerUser(db, userId, ownerId)) return true;
     if (userId === ANON_ADMIN_ID) return true;
     if (message.sender_chat && message.sender_chat.id.toString() === chatId) return true;
     return false;
@@ -19,8 +19,8 @@ export async function handleAdminReplyCommand(message, db, token, settings, owne
     const chatId = message.chat.id.toString();
     const userId = message.from ? message.from.id.toString() : "";
 
-    // Доступно ТОЛЬКО владельцу или админу от лица чата (обычным админам недоступно)
-    if (!isOwnerOrChatAnonAdmin(message, userId, chatId, ownerId)) {
+    // Доступно ТОЛЬКО владельцам или админу от лица чата (обычным админам недоступно)
+    if (!(await isOwnerOrChatAnonAdmin(db, message, userId, chatId, ownerId))) {
         return false;
     }
 

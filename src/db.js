@@ -7,6 +7,7 @@ let initPromise = null;
 let settingsCache = { data: null, expiresAt: 0 };
 let spamCache = { word: { data: null, expiresAt: 0 }, msg: { data: null, expiresAt: 0 } };
 let triggersCache = { data: null, expiresAt: 0 };
+let ownersCache = { data: null, expiresAt: 0 };
 const managedChatsCache = new Set();
 
 export function invalidateSettingsCache() {
@@ -24,6 +25,10 @@ export function invalidateSpamCache(type) {
 
 export function invalidateTriggersCache() {
     triggersCache = { data: null, expiresAt: 0 };
+}
+
+export function invalidateOwnersCache() {
+    ownersCache = { data: null, expiresAt: 0 };
 }
 
 export async function ensureDbReady(db) {
@@ -55,6 +60,7 @@ export async function initDB(db) {
         `CREATE TABLE IF NOT EXISTS user_activity (user_id TEXT PRIMARY KEY);`,
         `CREATE TABLE IF NOT EXISTS spamblock_requests (user_id TEXT PRIMARY KEY, timestamp INTEGER);`,
         `CREATE TABLE IF NOT EXISTS admins (chat_id TEXT, user_id TEXT, PRIMARY KEY(chat_id, user_id));`,
+        `CREATE TABLE IF NOT EXISTS owners (user_id TEXT PRIMARY KEY);`,
         `CREATE TABLE IF NOT EXISTS managed_chats (chat_id TEXT PRIMARY KEY, title TEXT);`,
         `CREATE TABLE IF NOT EXISTS user_messages (chat_id TEXT, user_id TEXT, msg_id INTEGER, timestamp INTEGER, PRIMARY KEY(chat_id, msg_id));`,
     ];
@@ -142,6 +148,25 @@ export async function getTriggers(db) {
     const { results } = await db.prepare(`SELECT keyword, response, button_text FROM triggers`).all();
     triggersCache = { data: results, expiresAt: now + CACHE_TTL_MS };
     return results;
+}
+
+export async function getExtraOwnerIds(db) {
+    const now = Date.now();
+    if (ownersCache.data && now < ownersCache.expiresAt) {
+        return ownersCache.data;
+    }
+    const { results } = await db.prepare(`SELECT user_id FROM owners`).all();
+    const list = results.map((r) => r.user_id.toString());
+    ownersCache = { data: list, expiresAt: now + CACHE_TTL_MS };
+    return list;
+}
+
+export async function isOwnerUser(db, userId, primaryOwnerId) {
+    if (!userId) return false;
+    const uid = userId.toString();
+    if (uid === primaryOwnerId.toString()) return true;
+    const extras = await getExtraOwnerIds(db);
+    return extras.includes(uid);
 }
 
 export async function registerManagedChat(db, chatId, title) {

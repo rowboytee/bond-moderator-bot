@@ -7,13 +7,16 @@ import {
     getSettings,
     getSpamList,
     getTriggers,
+    invalidateOwnersCache,
     invalidateSpamCache,
     invalidateTriggersCache,
+    isOwnerUser,
     registerManagedChat,
     scheduleMessageDelete,
     trackUserMessage,
 } from "../db.js";
 import {
+    getFinishStateKeyboard,
     getMainMenuKeyboard,
     getOwnerReplyKeyboard,
     getUserWelcomeText,
@@ -162,7 +165,8 @@ export async function handleMessage(message, db, token, ownerId, isEdited = fals
     }
 
     // 4. Логика ввода данных владельцем в ЛС
-    if (!isEdited && userId === ownerId && message.chat.type === "private") {
+    const userIsOwner = await isOwnerUser(db, userId, ownerId);
+    if (!isEdited && userIsOwner && message.chat.type === "private") {
         const stateReq = await db.prepare(`SELECT state FROM states WHERE user_id = ?`).bind(userId).first();
 
         if (stateReq) {
@@ -178,7 +182,11 @@ export async function handleMessage(message, db, token, ownerId, isEdited = fals
                 return;
             }
 
-            const state = stateReq.state;
+            // Если владелец нажал /start или "🔧 Меню владельца" — сбрасываем состояние и идём дальше
+            if (text === "/start" || text === "🔧 Меню владельца") {
+                await db.prepare(`DELETE FROM states WHERE user_id = ?`).bind(userId).run();
+            } else {
+                const state = stateReq.state;
 
             // Режим диагностики (проверка текста на спам)
             if (state === "TEST_MESSAGE") {
@@ -300,12 +308,11 @@ export async function handleMessage(message, db, token, ownerId, isEdited = fals
                     .bind(keyword, responseText, buttonText)
                     .run();
                 invalidateTriggersCache();
-                await db.prepare(`DELETE FROM states WHERE user_id = ?`).bind(userId).run();
                 await callApi(token, "sendMessage", {
                     chat_id: chatId,
-                    text: `✅ Триггер для слова <b>"${escapeHtml(keyword)}"</b> успешно сохранен!`,
+                    text: `✅ Триггер для слова <b>"${escapeHtml(keyword)}"</b> сохранён!\n\n<i>Отправьте следующий или нажмите «Закончить».</i>`,
                     parse_mode: "HTML",
-                    reply_markup: getOwnerReplyKeyboard(),
+                    reply_markup: getFinishStateKeyboard(),
                 });
                 return;
             }
@@ -313,20 +320,123 @@ export async function handleMessage(message, db, token, ownerId, isEdited = fals
             // Удаление триггера
             if (state === "REMOVE_TRIGGER") {
                 const kw = text.trim().toLowerCase();
-                await db.prepare(`DELETE FROM triggers WHERE keyword = ?`).bind(kw).run();
-                invalidateTriggersCache();
-                await db.prepare(`DELETE FROM states WHERE user_id = ?`).bind(userId).run();
+                const res = await db.prepare(`DELETE FROM triggers WHERE keyword = ?`).bind(kw).run();
+                const deleted = (res.meta && res.meta.changes) || 0;
+                if (deleted > 0) {
+                    invalidateTriggersCache();
+                    await callApi(token, "sendMessage", {
+                        chat_id: chatId,
+                        text: `✅ Триггер <b>"${escapeHtml(kw)}"</b> удалён.\n\n<i>Отправьте следующий для удаления или нажмите «Закончить».</i>`,
+                        parse_mode: "HTML",
+                        reply_markup: getFinishStateKeyboard(),
+                    });
+                } else {
+                    await callApi(token, "sendMessage", {
+                        chat_id: chatId,
+                        text: `⚠️ Триггера <b>"${escapeHtml(kw)}"</b> нет в базе.\n\n<i>Попробуйте другое слово или нажмите «Закончить».</i>`,
+                        parse_mode: "HTML",
+                        reply_markup: getFinishStateKeyboard(),
+                    });
+                }
+                return;
+            }
+
+            // Добавление владельца бота
+            if (state === "ADD_OWNER") {
+                let newOwnerId = "";
+                if (message.forward_from && message.forward_from.id) {
+                    newOwnerId = message.forward_from.id.toString();
+                } else {
+                    const match = text.trim().match(/^(\d{5,20})$/);
+                    if (match) newOwnerId = match[1];
+                }
+
+                if (!newOwnerId) {
+                    await callApi(token, "sendMessage", {
+                        chat_id: chatId,
+                        text: `❌ Не удалось определить ID.\nОтправьте цифровой <b>Telegram ID</b> (например, <code>123456789</code>) или перешлите сообщение от нужного аккаунта (если у него открыт профиль при пересылке).`,
+                        parse_mode: "HTML",
+                        reply_markup: getFinishStateKeyboard(),
+                    });
+                    return;
+                }
+
+                if (newOwnerId === ownerId) {
+                    await callApi(token, "sendMessage", {
+                        chat_id: chatId,
+                        text: `ℹ️ Аккаунт <code>${newOwnerId}</code> уже является главным владельцем.`,
+                        parse_mode: "HTML",
+                        reply_markup: getFinishStateKeyboard(),
+                    });
+                    return;
+                }
+
+                const res = await db
+                    .prepare(`INSERT OR IGNORE INTO owners (user_id) VALUES (?)`)
+                    .bind(newOwnerId)
+                    .run();
+                invalidateOwnersCache();
+                const inserted = (res.meta && res.meta.changes) || 0;
+                const msgText =
+                    inserted > 0
+                        ? `✅ Владелец <code>${newOwnerId}</code> добавлен! Теперь он может управлять ботом и использовать команды «мут» / «пред» во всех чатах.`
+                        : `ℹ️ Владелец <code>${newOwnerId}</code> уже есть в списке.`;
+
                 await callApi(token, "sendMessage", {
                     chat_id: chatId,
-                    text: `✅ Триггер для слова <b>"${escapeHtml(kw)}"</b> удален.`,
+                    text: `${msgText}\n\n<i>Можете добавить ещё один ID или нажать «Закончить».</i>`,
                     parse_mode: "HTML",
-                    reply_markup: getOwnerReplyKeyboard(),
+                    reply_markup: getFinishStateKeyboard(),
                 });
                 return;
             }
 
-            // Добавление спам-слов (пачкой) или полных спам-текстов (целиком или через ||)
-            if (state.startsWith("ADD_")) {
+            // Удаление владельца бота
+            if (state === "REMOVE_OWNER") {
+                const match = text.trim().match(/^(\d{5,20})$/);
+                if (!match) {
+                    await callApi(token, "sendMessage", {
+                        chat_id: chatId,
+                        text: `❌ Отправьте цифровой <b>Telegram ID</b> владельца, которого нужно удалить.`,
+                        parse_mode: "HTML",
+                        reply_markup: getFinishStateKeyboard(),
+                    });
+                    return;
+                }
+                const remId = match[1];
+                if (remId === ownerId) {
+                    await callApi(token, "sendMessage", {
+                        chat_id: chatId,
+                        text: `⛔ Главного владельца (<code>${ownerId}</code>) нельзя удалить через бота.`,
+                        parse_mode: "HTML",
+                        reply_markup: getFinishStateKeyboard(),
+                    });
+                    return;
+                }
+
+                const res = await db.prepare(`DELETE FROM owners WHERE user_id = ?`).bind(remId).run();
+                const deleted = (res.meta && res.meta.changes) || 0;
+                if (deleted > 0) {
+                    invalidateOwnersCache();
+                    await callApi(token, "sendMessage", {
+                        chat_id: chatId,
+                        text: `✅ Владелец <code>${remId}</code> удалён.\n\n<i>Отправьте следующий ID или нажмите «Закончить».</i>`,
+                        parse_mode: "HTML",
+                        reply_markup: getFinishStateKeyboard(),
+                    });
+                } else {
+                    await callApi(token, "sendMessage", {
+                        chat_id: chatId,
+                        text: `⚠️ Владельца с ID <code>${remId}</code> нет в списке.\n\n<i>Попробуйте другой ID или нажмите «Закончить».</i>`,
+                        parse_mode: "HTML",
+                        reply_markup: getFinishStateKeyboard(),
+                    });
+                }
+                return;
+            }
+
+            // Добавление спам-слов (по одному или пачкой) или полных спам-текстов
+            if (state === "ADD_SPAM_WORD" || state === "ADD_SPAM_MSG") {
                 const type = state === "ADD_SPAM_MSG" ? "msg" : "word";
                 const items =
                     type === "msg"
@@ -339,25 +449,38 @@ export async function handleMessage(message, db, token, ownerId, isEdited = fals
                               .map((s) => s.trim().toLowerCase())
                               .filter((s) => s.length > 0);
 
-                let count = 0;
+                let addedCount = 0;
+                let duplicateCount = 0;
                 for (const item of items) {
-                    try {
-                        await db.prepare(`INSERT INTO spam (type, content) VALUES (?, ?)`).bind(type, item).run();
-                        count++;
-                    } catch (_) {}
+                    const res = await db
+                        .prepare(`INSERT OR IGNORE INTO spam (type, content) VALUES (?, ?)`)
+                        .bind(type, item)
+                        .run();
+                    if (res.meta && res.meta.changes > 0) addedCount++;
+                    else duplicateCount++;
                 }
-                invalidateSpamCache(type);
-                await db.prepare(`DELETE FROM states WHERE user_id = ?`).bind(userId).run();
+                if (addedCount > 0) invalidateSpamCache(type);
+
+                let replyText = "";
+                if (addedCount > 0) {
+                    replyText = `✅ Добавлено: <b>${addedCount}</b>.`;
+                    if (duplicateCount > 0) replyText += ` (Уже были в базе: ${duplicateCount})`;
+                } else if (duplicateCount > 0) {
+                    replyText = `ℹ️ Уже есть в базе (${duplicateCount} шт.).`;
+                } else {
+                    replyText = `⚠️ Пустой ввод.`;
+                }
+
                 await callApi(token, "sendMessage", {
                     chat_id: chatId,
-                    text: `✅ Успешно добавлено: <b>${count}</b> элементов.`,
+                    text: `${replyText}\n\n<i>Отправьте следующее или нажмите «Закончить».</i>`,
                     parse_mode: "HTML",
-                    reply_markup: getOwnerReplyKeyboard(),
+                    reply_markup: getFinishStateKeyboard(),
                 });
                 return;
             }
 
-            if (state.startsWith("REMOVE_")) {
+            if (state === "REMOVE_SPAM_WORD" || state === "REMOVE_SPAM_MSG") {
                 const type = state === "REMOVE_SPAM_MSG" ? "msg" : "word";
                 const items =
                     type === "msg"
@@ -370,24 +493,45 @@ export async function handleMessage(message, db, token, ownerId, isEdited = fals
                               .map((s) => s.trim().toLowerCase())
                               .filter((s) => s.length > 0);
 
+                let deletedCount = 0;
+                const notFound = [];
                 for (const item of items) {
-                    await db.prepare(`DELETE FROM spam WHERE type = ? AND content = ?`).bind(type, item).run();
+                    const res = await db
+                        .prepare(`DELETE FROM spam WHERE type = ? AND content = ?`)
+                        .bind(type, item)
+                        .run();
+                    if (res.meta && res.meta.changes > 0) deletedCount++;
+                    else notFound.push(item);
                 }
-                invalidateSpamCache(type);
-                await db.prepare(`DELETE FROM states WHERE user_id = ?`).bind(userId).run();
+                if (deletedCount > 0) invalidateSpamCache(type);
+
+                let replyText = "";
+                if (deletedCount > 0 && notFound.length === 0) {
+                    replyText = `✅ Удалено из базы: <b>${deletedCount}</b>.`;
+                } else if (deletedCount > 0 && notFound.length > 0) {
+                    replyText = `✅ Удалено: <b>${deletedCount}</b>.\n⚠️ Не найдено в базе: ${notFound
+                        .slice(0, 10)
+                        .map((w) => `<code>${escapeHtml(w)}</code>`)
+                        .join(", ")}`;
+                } else {
+                    replyText = `⚠️ Такого ${type === "msg" ? "текста" : "слова"} нет в базе.`;
+                }
+
                 await callApi(token, "sendMessage", {
                     chat_id: chatId,
-                    text: `✅ Элементы удалены из базы.`,
-                    reply_markup: getOwnerReplyKeyboard(),
+                    text: `${replyText}\n\n<i>Отправьте следующее для удаления или нажмите «Закончить».</i>`,
+                    parse_mode: "HTML",
+                    reply_markup: getFinishStateKeyboard(),
                 });
                 return;
+            }
             }
         }
     }
 
     // Обработка /start в ЛС
     if (!isEdited && message.text === "/start" && message.chat.type === "private") {
-        if (userId === ownerId) {
+        if (userIsOwner) {
             const reply =
                 "🤖 Бот модерации чата <b>Bond Market</b>\n\nВам доступна панель администратора по кнопке ниже.";
             await callApi(token, "sendMessage", {
@@ -422,7 +566,7 @@ export async function handleMessage(message, db, token, ownerId, isEdited = fals
         return;
     }
 
-    if (!isEdited && message.text === "🔧 Меню владельца" && userId === ownerId && message.chat.type === "private") {
+    if (!isEdited && message.text === "🔧 Меню владельца" && userIsOwner && message.chat.type === "private") {
         await callApi(token, "sendMessage", {
             chat_id: chatId,
             text: "🔧 <b>Главное меню управления</b>",
@@ -444,7 +588,7 @@ export async function handleMessage(message, db, token, ownerId, isEdited = fals
         const textLower = text.toLowerCase().trim();
 
         // Админский щит
-        if (userId === ownerId) return;
+        if (userIsOwner) return;
         if (userId === ANON_ADMIN_ID || (message.sender_chat && message.sender_chat.id.toString() === chatId)) return;
 
         let isAdmin = await db

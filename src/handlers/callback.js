@@ -2,10 +2,11 @@
 
 import { callApi, sendDocument } from "../api.js";
 import { unmutedPermissions } from "../config.js";
-import { getSettings, getSpamList, getTriggers, setSetting } from "../db.js";
+import { getExtraOwnerIds, getSettings, getSpamList, getTriggers, isOwnerUser, setSetting } from "../db.js";
 import {
     getAdminsMenuKeyboard,
     getCleanupMenuKeyboard,
+    getFinishStateKeyboard,
     getMainMenuKeyboard,
     getProtectionMenuKeyboard,
     getPunishMenuKeyboard,
@@ -229,7 +230,11 @@ export async function handleCallbackQuery(query, db, token, ownerId) {
             `🔗 Юзернейм: ${username}\n\n` +
             `⚠️ У пользователя спам-блок в Telegram, он не может написать в ЛС первым. Пожалуйста, напишите ему сами!`;
 
-        await callApi(token, "sendMessage", { chat_id: ownerId, text: notifyText, parse_mode: "HTML" });
+        const extraOwners = await getExtraOwnerIds(db);
+        const allOwnerIds = [...new Set([ownerId, ...extraOwners])];
+        for (const oid of allOwnerIds) {
+            await callApi(token, "sendMessage", { chat_id: oid, text: notifyText, parse_mode: "HTML" });
+        }
 
         if (query.message) {
             await callApi(token, "editMessageText", {
@@ -249,7 +254,7 @@ export async function handleCallbackQuery(query, db, token, ownerId) {
     }
 
     // Панель управления владельца
-    if (userId !== ownerId) {
+    if (!(await isOwnerUser(db, userId, ownerId))) {
         await callApi(token, "answerCallbackQuery", { callback_query_id: query.id, text: "❌ Доступ запрещен." });
         return;
     }
@@ -528,19 +533,55 @@ export async function handleCallbackQuery(query, db, token, ownerId) {
 
         const caption = `📤 <b>Выгрузка триггеров автоответчика</b>\n🤖 Всего: <b>${triggers.length}</b>`;
         await sendDocument(token, chatId, "triggers_base.txt", lines.join("\n"), caption);
+    } else if (data === "list_owners") {
+        const extraOwners = await getExtraOwnerIds(db);
+        let text = `👑 <b>Владельцы бота</b>\n\n`;
+        text += `• <code>${ownerId}</code> <i>(главный, из настроек Cloudflare)</i>\n`;
+        if (extraOwners.length > 0) {
+            for (const oid of extraOwners) {
+                if (oid !== ownerId) {
+                    text += `• <code>${oid}</code>\n`;
+                }
+            }
+        } else {
+            text += `\n<i>Дополнительные владельцы не добавлены.</i>`;
+        }
+        const kb = {
+            inline_keyboard: [
+                [
+                    { text: "➕ Добавить", callback_data: "add_owner" },
+                    { text: "➖ Удалить", callback_data: "remove_owner" },
+                ],
+                [{ text: "🔙 Назад в меню админов", callback_data: "menu_admins" }],
+            ],
+        };
+        await callApi(token, "editMessageText", {
+            chat_id: chatId,
+            message_id: query.message.message_id,
+            text,
+            parse_mode: "HTML",
+            reply_markup: kb,
+        });
+        await callApi(token, "answerCallbackQuery", { callback_query_id: query.id });
     } else if (data.startsWith("add_") || data.startsWith("remove_")) {
         const nextState = data.toUpperCase();
         let stateMsg = `⌨️ Отправьте данные для изменения списка.\n\n`;
         if (nextState === "ADD_TRIGGER") {
-            stateMsg += `Формат добавления:\n<code>слово || ответ || текст кнопки</code>\n\nИли без кнопки:\n<code>слово || ответ</code>`;
+            stateMsg += `Формат добавления:\n<code>слово || ответ || текст кнопки</code>\n\nИли без кнопки:\n<code>слово || ответ</code>\n\n<i>Можно отправлять по одному подряд. Когда закончите — нажмите «Закончить».</i>`;
         } else if (nextState === "REMOVE_TRIGGER") {
-            stateMsg += `Отправьте ключевое слово триггера, который хотите удалить.`;
+            stateMsg += `Отправьте ключевое слово триггера, который хотите удалить.\n\n<i>Можно удалять по одному подряд. Когда закончите — нажмите «Закончить».</i>`;
         } else if (nextState === "ADD_SPAM_WORD") {
-            stateMsg += `💡 <b>Вы можете отправить сразу пачку слов или фраз!</b>\nРазделяйте их <b>переносом строки</b>, запятой или <code>||</code>.\n\nНапример:\n<code>ищем курьеров\nработа на дому\nлёгкий заработок</code>`;
+            stateMsg += `💡 <b>Отправляйте слова или фразы по одному или пачкой!</b>\nБот останется в этом режиме, пока вы не нажмёте «Закончить».\n\nПачку можно разделять переносом строки, запятой или <code>||</code>.`;
+        } else if (nextState === "REMOVE_SPAM_WORD") {
+            stateMsg += `Отправьте слово или фразу для удаления (можно по одному подряд или пачкой).\n\n<i>Когда закончите — нажмите «Закончить».</i>`;
         } else if (nextState === "ADD_SPAM_MSG" || nextState === "REMOVE_SPAM_MSG") {
-            stateMsg += `Отправьте полный спам-текст целиком (запятые и переносы строк сохраняются). Несколько текстов можно разделить через <code>||</code>.\n\nДля отмены отправьте /cancel`;
+            stateMsg += `Отправьте полный спам-текст целиком (запятые и переносы строк сохраняются). Несколько текстов можно разделить через <code>||</code>.\n\n<i>Когда закончите — нажмите «Закончить».</i>`;
+        } else if (nextState === "ADD_OWNER") {
+            stateMsg = `👑 <b>Добавление владельца бота</b>\n\nОтправьте цифровой <b>Telegram ID</b> второго аккаунта (или просто <b>перешлите сюда любое сообщение</b> от него).\n\n<i>Новый владелец получит полный доступ к админ-панели и командам «мут» / «пред» во всех чатах.</i>`;
+        } else if (nextState === "REMOVE_OWNER") {
+            stateMsg = `🗑 <b>Удаление владельца бота</b>\n\nОтправьте цифровой <b>Telegram ID</b> аккаунта, который нужно убрать из владельцев.`;
         } else {
-            stateMsg += `Для отмены отправьте /cancel`;
+            stateMsg += `Когда закончите — нажмите «Закончить» или отправьте /cancel.`;
         }
         await db
             .prepare(
@@ -553,6 +594,7 @@ export async function handleCallbackQuery(query, db, token, ownerId) {
             message_id: query.message.message_id,
             text: stateMsg,
             parse_mode: "HTML",
+            reply_markup: getFinishStateKeyboard(),
         });
         await callApi(token, "answerCallbackQuery", { callback_query_id: query.id });
     }

@@ -16,6 +16,12 @@ export function getOwnerReplyKeyboard() {
     };
 }
 
+export function getFinishStateKeyboard() {
+    return {
+        inline_keyboard: [[{ text: "🔒 Закончить", callback_data: "cancel_state" }]],
+    };
+}
+
 export function getMainMenuKeyboard() {
     return {
         inline_keyboard: [
@@ -105,6 +111,11 @@ export function getAdminsMenuKeyboard() {
     return {
         inline_keyboard: [
             [{ text: "🔄 Синхронизировать админов сейчас", callback_data: "sync_admins" }],
+            [{ text: "👑 Список владельцев бота", callback_data: "list_owners" }],
+            [
+                { text: "➕ Добавить владельца", callback_data: "add_owner" },
+                { text: "➖ Удалить владельца", callback_data: "remove_owner" },
+            ],
             [{ text: "🔙 Назад на главную", callback_data: "back_to_main" }],
         ],
     };
