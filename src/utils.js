@@ -150,7 +150,7 @@ export function normalizeForSpamCheck(text) {
     }
 
     return mapped
-        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .replace(/[^\p{L}\p{N}+$₽/@%]+/gu, " ")
         .replace(/\s+/g, " ")
         .trim();
 }
@@ -175,14 +175,14 @@ export function hasMixedAlphabet(text) {
 }
 
 // Умная проверка спам-слова или фразы по нормализованному тексту:
-// - для фраз (2+ слова) проверяет вхождение подстроки (ловит "НЕТУ ДЕНЕГ?? ПИШИ МНЕ !!!!")
+// - для фраз (2+ слова) или триггеров со смысловыми символами (+, $, ₽, /, @, %) проверяет вхождение подстроки
 // - для одиночных слов проверяет по границам слов (чтобы "тема" не срабатывала на "тематические")
 export function matchSpamWord(text, word) {
     const cleanText = normalizeForSpamCheck(text);
     const cleanWord = normalizeForSpamCheck(word);
     if (!cleanText || !cleanWord) return false;
 
-    if (cleanWord.includes(" ")) {
+    if (cleanWord.includes(" ") || /[+$₽/@%]/.test(cleanWord)) {
         return cleanText.includes(cleanWord);
     }
 
