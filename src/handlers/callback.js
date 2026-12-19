@@ -142,7 +142,22 @@ async function syncChatAdmins(db, token) {
                 const rawName = admin.user.username ? `@${admin.user.username}` : admin.user.first_name || adminId;
                 chatAdminsNames.push(escapeHtml(rawName));
             }
-            details.push(`📍 <b>${escapeHtml(chat.title)}:</b>\n${chatAdminsNames.join(", ")}`);
+
+            let chatLink = "";
+            const chatInfo = await callApi(token, "getChat", { chat_id: chat.chat_id });
+            if (chatInfo.ok && chatInfo.result) {
+                if (chatInfo.result.username) {
+                    chatLink = `https://t.me/${chatInfo.result.username}`;
+                } else if (chatInfo.result.invite_link) {
+                    chatLink = chatInfo.result.invite_link;
+                }
+            }
+
+            const titleHtml = chatLink
+                ? `<a href="${escapeHtml(chatLink)}">${escapeHtml(chat.title)}</a>`
+                : `${escapeHtml(chat.title)} (приватный, ID: <code>${chat.chat_id}</code>)`;
+
+            details.push(`📍 <b>${titleHtml}:</b>\n${chatAdminsNames.join(", ")}`);
         }
     }
     return { count: totalAdmins, details: details.join("\n\n") };
