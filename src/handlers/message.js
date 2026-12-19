@@ -31,6 +31,7 @@ import {
     hasMixedAlphabet,
     matchSpamWord,
     normalizeForSpamCheck,
+    sanitizeStoredText,
 } from "../utils.js";
 import { handleAdminReplyCommand } from "./adminCommands.js";
 
@@ -297,7 +298,7 @@ export async function handleMessage(message, db, token, ownerId, isEdited = fals
                         parse_mode: "HTML",
                     });
                 }
-                const keyword = parts[0].toLowerCase();
+                const keyword = sanitizeStoredText(parts[0]).toLowerCase();
                 const responseText = parts[1];
                 const buttonText = parts[2] || null;
 
@@ -319,7 +320,7 @@ export async function handleMessage(message, db, token, ownerId, isEdited = fals
 
             // Удаление триггера
             if (state === "REMOVE_TRIGGER") {
-                const kw = text.trim().toLowerCase();
+                const kw = sanitizeStoredText(text).toLowerCase();
                 const res = await db.prepare(`DELETE FROM triggers WHERE keyword = ?`).bind(kw).run();
                 const deleted = (res.meta && res.meta.changes) || 0;
                 if (deleted > 0) {
@@ -442,11 +443,11 @@ export async function handleMessage(message, db, token, ownerId, isEdited = fals
                     type === "msg"
                         ? text
                               .split("||")
-                              .map((s) => s.trim().toLowerCase())
+                              .map((s) => sanitizeStoredText(s).toLowerCase())
                               .filter((s) => s.length > 0)
                         : text
                               .split(/[\n,]|\|\|/)
-                              .map((s) => s.trim().toLowerCase())
+                              .map((s) => sanitizeStoredText(s).toLowerCase())
                               .filter((s) => s.length > 0);
 
                 let addedCount = 0;
@@ -486,11 +487,11 @@ export async function handleMessage(message, db, token, ownerId, isEdited = fals
                     type === "msg"
                         ? text
                               .split("||")
-                              .map((s) => s.trim().toLowerCase())
+                              .map((s) => sanitizeStoredText(s).toLowerCase())
                               .filter((s) => s.length > 0)
                         : text
                               .split(/[\n,]|\|\|/)
-                              .map((s) => s.trim().toLowerCase())
+                              .map((s) => sanitizeStoredText(s).toLowerCase())
                               .filter((s) => s.length > 0);
 
                 let deletedCount = 0;

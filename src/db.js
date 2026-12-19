@@ -1,5 +1,7 @@
 // Работа с Cloudflare D1 и кэширование в памяти изолята
 
+import { sanitizeStoredText } from "./utils.js";
+
 const CACHE_TTL_MS = 30000;
 
 let isDbReady = false;
@@ -105,6 +107,49 @@ export async function initDB(db) {
             db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING;`).bind(k, v)
         ),
     ]);
+
+    // Одноразовая очистка существующей базы spam и triggers от невидимых символов (\u200b и др.) и дублей
+    await cleanupInvisibleCharsInDb(db);
+}
+
+async function cleanupInvisibleCharsInDb(db) {
+    const { results: spamRows } = await db.prepare(`SELECT rowid, type, content FROM spam`).all();
+    const dirtySpam = spamRows.filter((r) => sanitizeStoredText(r.content).toLowerCase() !== r.content);
+    if (dirtySpam.length > 0) {
+        const stmts = [];
+        for (const row of dirtySpam) {
+            const clean = sanitizeStoredText(row.content).toLowerCase();
+            stmts.push(db.prepare(`DELETE FROM spam WHERE rowid = ?`).bind(row.rowid));
+            if (clean) {
+                stmts.push(
+                    db.prepare(`INSERT OR IGNORE INTO spam (type, content) VALUES (?, ?)`).bind(row.type, clean)
+                );
+            }
+        }
+        await db.batch(stmts);
+        invalidateSpamCache();
+    }
+
+    const { results: triggerRows } = await db.prepare(`SELECT keyword, response, button_text FROM triggers`).all();
+    const dirtyTriggers = triggerRows.filter((r) => sanitizeStoredText(r.keyword).toLowerCase() !== r.keyword);
+    if (dirtyTriggers.length > 0) {
+        const stmts = [];
+        for (const row of dirtyTriggers) {
+            const cleanKw = sanitizeStoredText(row.keyword).toLowerCase();
+            stmts.push(db.prepare(`DELETE FROM triggers WHERE keyword = ?`).bind(row.keyword));
+            if (cleanKw) {
+                stmts.push(
+                    db
+                        .prepare(
+                            `INSERT OR IGNORE INTO triggers (keyword, response, button_text) VALUES (?, ?, ?)`
+                        )
+                        .bind(cleanKw, row.response, row.button_text)
+                );
+            }
+        }
+        await db.batch(stmts);
+        invalidateTriggersCache();
+    }
 }
 
 export async function getSettings(db) {

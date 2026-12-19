@@ -38,7 +38,17 @@ export function formatMuteDuration(val) {
 }
 
 // Невидимые юникод-символы (zero-width, soft hyphen, directional marks, variation selectors)
-const INVISIBLE_CHARS_REGEX = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD\u034F\u180E\uFE00-\uFE0F]/g;
+export const INVISIBLE_CHARS_REGEX = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD\u034F\u180E\uFE00-\uFE0F]/g;
+
+// Очистка строки от невидимых символов и лишних пробелов перед сохранением/удалением в БД
+export function sanitizeStoredText(text) {
+    if (!text) return "";
+    return String(text)
+        .normalize("NFC")
+        .replace(INVISIBLE_CHARS_REGEX, "")
+        .replace(/[ \t]+/g, " ")
+        .trim();
+}
 
 // Таблица замены гомоглифов (латиница, греческий, диакритика, спецсимволы -> кириллица)
 const HOMOGLYPH_MAP = {
